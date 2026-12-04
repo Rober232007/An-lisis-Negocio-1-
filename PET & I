@@ -1,0 +1,109 @@
+-- PERFILES (uno por usuario registrado)
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  name text, phone text, city text, photo_url text,
+  lang text default 'es', notif boolean default true, news boolean default false,
+  created_at timestamptz default now()
+);
+
+-- MASCOTAS
+create table public.pets (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null, species text not null default '🐕',
+  breed text, age text, weight text, allergies text, chip text,
+  created_at timestamptz default now()
+);
+
+-- VACUNAS Y TRATAMIENTOS
+create table public.pet_records (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  pet_id uuid not null references public.pets(id) on delete cascade,
+  name text not null, done_on date not null,
+  created_at timestamptz default now()
+);
+
+-- CITAS Y RESERVAS
+create table public.appointments (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  pet_id uuid references public.pets(id) on delete cascade,
+  kind text not null default 'otro', title text not null,
+  on_date date not null, at_time time,
+  created_at timestamptz default now()
+);
+
+-- PEDIDOS DE LA TIENDA
+create table public.orders (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  items jsonb not null, total numeric(10,2) not null,
+  status text not null default 'preparado',
+  created_at timestamptz default now()
+);
+
+-- DATOS PÚBLICOS: VETERINARIOS Y GUARDERÍAS
+create table public.vets (
+  id uuid primary key default gen_random_uuid(),
+  name text not null, specialty text, address text, phone text,
+  rating numeric(2,1), hours text, travel boolean default false
+);
+create table public.daycares (
+  id uuid primary key default gen_random_uuid(),
+  name text not null, locality text, price numeric(6,2),
+  spots int default 0, rating numeric(2,1), lat numeric, lng numeric
+);
+
+-- SEGURIDAD: cada persona solo ve y cambia lo suyo
+alter table public.profiles     enable row level security;
+alter table public.pets         enable row level security;
+alter table public.pet_records  enable row level security;
+alter table public.appointments enable row level security;
+alter table public.orders       enable row level security;
+alter table public.vets         enable row level security;
+alter table public.daycares     enable row level security;
+
+create policy "mi perfil" on public.profiles for all to authenticated
+  using ((select auth.uid()) = id) with check ((select auth.uid()) = id);
+create policy "mis mascotas" on public.pets for all to authenticated
+  using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "mis registros" on public.pet_records for all to authenticated
+  using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "mis citas" on public.appointments for all to authenticated
+  using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "mis pedidos" on public.orders for all to authenticated
+  using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "ver veterinarios" on public.vets for select to authenticated using (true);
+create policy "ver guarderias" on public.daycares for select to authenticated using (true);
+
+-- AL REGISTRARSE, SE CREA EL PERFIL AUTOMÁTICAMENTE
+create function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.profiles (id, name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'name', ''));
+  return new;
+end; $$;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+
+  -- Veterinarios y guarderías de ejemplo
+  -- Veterinarios y guarderías de EJEMPLO (ficticios). Pega esto en Supabase > SQL Editor > Run.
+insert into public.vets (name,specialty,address,phone,rating,hours,travel) values
+('Clínica Veterinaria Cisneros','General, vacunación y cirugía','C/ Libreros 14, Alcalá de Henares','91 555 01 24',4.8,'L–S 9:00–20:00',false),
+('Hospital Veterinario Henares 24h','Urgencias y hospitalización','Av. de Madrid 62, Alcalá de Henares','91 555 01 77',4.7,'24 horas',true),
+('Retiro Vet','Dermatología y alergias','C/ Alcalá 301, Madrid','91 555 02 31',4.9,'L–V 10:00–20:30',false),
+('Centro Veterinario Aravaca','Etología y comportamiento','C/ Pozuelo 8, Aravaca (Madrid)','91 555 03 05',4.6,'L–S 9:30–19:30',false),
+('Clínica Acueducto','General y exóticos','Paseo Ezequiel González 21, Segovia','92 155 04 18',4.8,'L–S 9:00–20:00',true),
+('Hospital Veterinario Tajo 24h','Urgencias','Av. de Europa 40, Toledo','92 555 05 62',4.7,'24 horas',true);
+-- lat/lng guardan la posición (y/x) en el mapa dibujado de la app
+insert into public.daycares (name,locality,price,spots,rating,lat,lng) values
+('Aravaca / Valdemarín','Aravaca (Madrid)',19,4,4.8,118,118),
+('Cuatro Caminos','Madrid',22,0,4.7,112,190),
+('Coslada','Coslada',17,7,4.6,128,262),
+('Torrejón de Ardoz','Torrejón de Ardoz',16,3,4.8,92,246),
+('Pozuelo de Alarcón','Pozuelo de Alarcón',21,2,4.9,142,96),
+('Boadilla','Boadilla del Monte',20,6,4.5,168,84),
+('Collado Villalba','Collado Villalba',15,5,4.7,60,110);
